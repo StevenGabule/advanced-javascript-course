@@ -1,0 +1,7 @@
+[
+  {
+    "label": "BrowserSync",
+    "command": "browser-sync start --server --files '**/*.html,**/*.css,**/*.js'",
+    "use_new_terminal": true,
+  },
+]
