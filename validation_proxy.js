@@ -324,3 +324,125 @@ user.age = 'not-a-number';  // coercion fails -> validation fails -> SchemaViola
 // The proxy stores the coerced value, so downstream code always sees the correct type.
 
 
+/**
+ * Immutable Validated Snapshots — Freezing After Validation
+ */
+const createValidatedSnapshot = (schema, data) => {
+	// validate all fields
+	const errors = {};
+	const result = {};
+
+	for (const [key, validator] of Object.entries(schema)) {
+		const error = validator(data[key], key);
+		if (error) {
+			errors[key] = Array.isArray(error) ? error : [error];
+		} else {
+			result[key] = data[key];
+		}
+	}
+
+	if (Object.keys(errors).length > 0) {
+		const err = new Error('Validation failed');
+		err.errors = errors;
+		throw err;
+	}
+
+	return Object.freeze(result); // immutable - can't be corrupted
+}
+
+// usage: validate once, freeze forever
+const user = createValidatedSnapshot(UserSchema, {
+	name: 'Alice',
+	email: 'alce@test.com',
+	age: 30,
+	role: 'admin'
+})
+
+user.name = 'Bob';		// silently fails (frozen) - or throws in strict mode
+user.hack = true;			// silently fails (frozen)
+// Use this for **API response validation**: parse the response, validate against schema, freeze the result. 
+// Downstream code gets a guaranteed-valid, immutable object.
+
+
+/**
+ * Real-World Integration — Form Validation Hook
+ */
+function useValidatedForm(schema, initialValues = {}) {
+	const [values, setValues] = useState(initialValues);
+	const [errors, setErorrs] = useState({});
+	const [touched, setTouched] = useState({});
+
+	const validate = useCallback((field, value) => {
+		const validator = schema[field];
+		if (!validator) return null;
+		const error = validator(value, field)
+		return error;
+	}, [schema]);
+
+	const setValue = useCallback((field, value) => {
+		setValues(prev => ({ ...prev, [field]: value }));
+		setTouched(prev => ({ ...prev, [field]: true }));
+		const error = validate(field, value);
+		setErorrs((prev) => {
+			if (error) return { ...prev, [field]: Array.isArray(error) ? error : [error] };
+			const { [field]: _, ...rest } = prev;
+			return rest;
+		})
+	}, [validate]);
+
+	const validateAll = useCallback(() => {
+		const allErrors = {};
+		for (const [key, validator] of Object.entries(schema)) {
+			const error = validator(values[key], key);
+			if (error) allErrors[key] = Array.isArray(error) ? error : [error];
+		}
+		setErrors(allErrors);
+		setTouched(Object.fromEntries(Object.keys(schema).map((k) => [k, true])));
+		return Object.keys(allErrors).length === 0;
+	}, [schema, values])
+
+	return {
+		values,
+		errors,
+		touched,
+		setValue,
+		validateAll,
+		isValid: Object.keys(errors).length === 0,
+		getFieldProps: (field) => ({
+			value: values[field] ?? '',
+			onChange: (e) = setValue(field, e.target.value),
+			onBlur: () => setTouched(prev => ({ ...prev, [field]: true }))
+		}),
+		getFieldError: (field) => touched[field] ? errors[field]?.[0] : null
+	};
+}
+
+function RegistrationForm() {
+	const { getFieldProps, getFieldError, validateAll, isValid, values } = useValidatedForm(UserSchema)
+
+	const handleSubmit = (e) => {
+		e.preventDefault();
+		if (validateAll()) submitRegistration(values);
+	}
+
+	return (
+		<form onSubmit={handleSubmit}>
+			<input {...getFieldProps('name')} />
+			{getFieldError('name') && <span className='error'>{getFieldError('name')}</span>}
+
+			<input {...getFieldProps('email')} />
+			{getFieldError('email') && <span className='error'>{getFieldError('email')}</span>}
+
+			<button type='submit' disabled={!isValid}>Register</button>
+		</form>
+	)
+}
+// The same validator functions used in the proxy work directly in the React hook. One schema definition,
+// two usage modes: proxy for runtime enforcement, hook for form UX.
+
+
+
+
+
+
+
